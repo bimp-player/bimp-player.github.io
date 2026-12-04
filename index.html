@@ -140,7 +140,7 @@
       }
 
       function parseHashControls() {
-        var ctrl = { v: 100, m: 0, p: 0, s: 0, seq: 0, loop: 0, q: 0 };
+        var ctrl = { v: 100, m: 0, p: 0, s: 0, seq: 0, loop: 0, q: 0, e: 0 };
         var h = window.location.hash || '';
         if (h.charAt(0) === '#') {
           h = h.slice(1);
@@ -170,6 +170,8 @@
             ctrl.loop = parseStrictInt(val, 0, 1, ctrl.loop);
           } else if (k === 'q') {
             ctrl.q = parseStrictInt(val, 0, 4320, ctrl.q);
+          } else if (k === 'e') {
+            ctrl.e = parseStrictInt(val, 0, 86400, ctrl.e);
           }
         }
         return ctrl;
@@ -282,6 +284,7 @@
         var ytReady = false;
         var unmuteAttempted = false;
         var lastYtQ = null;
+        var lastDriftSyncAt = 0;
         var initialLoop = initialCtrl.loop === 1 ? 1 : 0;
 
         function applyYtQuality(q) {
@@ -293,6 +296,32 @@
             ytPlayer.setPlaybackQuality(ytQ);
           }
           lastYtQ = q;
+        }
+
+        function maybeSyncYtDrift(ctrl) {
+          if (!ytReady || !ytPlayer || !ctrl || ctrl.p === 1 || ctrl.e <= 0) {
+            return;
+          }
+          try {
+            if (typeof ytPlayer.getPlayerState !== 'function' || ytPlayer.getPlayerState() !== 1) {
+              return;
+            }
+            if (typeof ytPlayer.getVideoData === 'function') {
+              var vd = ytPlayer.getVideoData();
+              if (vd && vd.video_id && vd.video_id !== ytId) {
+                return;
+              }
+            }
+            var dur = typeof ytPlayer.getDuration === 'function' ? ytPlayer.getDuration() : 0;
+            var cur = typeof ytPlayer.getCurrentTime === 'function' ? ytPlayer.getCurrentTime() : 0;
+            if (isFinite(dur) && dur > 5 && isFinite(cur)) {
+              var target = ctrl.loop === 1 ? (ctrl.e % dur) : Math.min(ctrl.e, Math.max(0, dur - 0.5));
+              if (Math.abs(cur - target) > 3.5 && (Date.now() - lastDriftSyncAt) > 4500) {
+                lastDriftSyncAt = Date.now();
+                ytPlayer.seekTo(target, true);
+              }
+            }
+          } catch (e) {}
         }
 
         function applyYt(ctrl, doSeek) {
@@ -317,7 +346,10 @@
               ytPlayer.playVideo();
             }
             if (doSeek) {
+              lastDriftSyncAt = Date.now();
               ytPlayer.seekTo(ctrl.s, true);
+            } else {
+              maybeSyncYtDrift(ctrl);
             }
           } catch (e) {}
         }
@@ -363,6 +395,9 @@
                 } catch (err) {}
               },
               onStateChange: function (e) {
+                if (e.data === 1) {
+                  maybeSyncYtDrift(currentCtrl);
+                }
                 if (e.data === 1 && !unmuteAttempted) {
                   unmuteAttempted = true;
                   if (currentCtrl && currentCtrl.m !== 1) {
@@ -431,6 +466,7 @@
         document.body.appendChild(video);
 
         var hlsInstance = null;
+        var lastVrcdnSyncAt = 0;
         var pendingSeek = initialCtrl.seq !== lastSeq ? initialCtrl.s : null;
         if (initialCtrl.seq !== lastSeq) {
           lastSeq = initialCtrl.seq;
@@ -506,10 +542,17 @@
           }
           if (doSeek) {
             if (isFinite(video.duration) && video.duration > 0) {
+              lastVrcdnSyncAt = Date.now();
               video.currentTime = Math.min(ctrl.s, video.duration);
               pendingSeek = null;
             } else {
               pendingSeek = ctrl.s;
+            }
+          } else if (ctrl.p !== 1 && ctrl.e > 0 && isFinite(video.duration) && video.duration > 5) {
+            var target = ctrl.loop === 1 ? (ctrl.e % video.duration) : Math.min(ctrl.e, Math.max(0, video.duration - 0.5));
+            if (Math.abs(video.currentTime - target) > 4.0 && (Date.now() - lastVrcdnSyncAt) > 4500) {
+              lastVrcdnSyncAt = Date.now();
+              video.currentTime = target;
             }
           }
         }

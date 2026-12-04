@@ -32,6 +32,7 @@ Append or update the URL hash fragment `#v=80&m=0&p=0&s=42&seq=3&loop=0` to cont
 - `seq`: monotonically increasing seek sequence integer (seeks only when `seq` changes)
 - `loop`: `0` or `1` (default `0`)
 - `q`: target resolution height `0..4320` (default `0` = Auto; supported on YouTube, Vimeo, and VRCDN HLS)
+- `e`: live expected lobby elapsed time in seconds `0..86400` (default `0`; automatic post-ad & late-joiner drift resync on YouTube and VRCDN VOD)
 
 Supported live control targets: YouTube (`enablejsapi=1` `postMessage`), Vimeo (`postMessage`), SoundCloud (`postMessage`), and VRCDN (native HTML5 `<video>`).
 
