@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://clips.twitch.tv https://player.vimeo.com https://w.soundcloud.com https://bandcamp.com https://*.bandcamp.com; media-src https: blob:; connect-src https: wss://vrcdn.live wss://*.vrcdn.live; img-src https:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://clips.twitch.tv https://player.vimeo.com https://w.soundcloud.com https://bandcamp.com https://*.bandcamp.com; media-src https: blob:; connect-src https: wss:; img-src https:;">
   <title>BIMP Media Player</title>
   <style>
     html, body {
@@ -1416,8 +1416,33 @@
         return;
       }
 
+      function parseStrictStreamUrl(raw) {
+        if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) {
+          return null;
+        }
+        var u;
+        try {
+          u = new URL(raw);
+        } catch (e) {
+          return null;
+        }
+        if (u.protocol !== 'https:' && u.protocol !== 'wss:') {
+          return null;
+        }
+        if (u.username !== '' || u.password !== '') {
+          return null;
+        }
+        if (u.port !== '' && u.port !== '443') {
+          return null;
+        }
+        if (!u.pathname || u.pathname === '/') {
+          return null;
+        }
+        return u;
+      }
+
       if (provider === 'hls') {
-        var hlsUrl = parseStrictHttpsUrl(params.get('url'));
+        var hlsUrl = parseStrictStreamUrl(params.get('url'));
         if (!hlsUrl) {
           showStatus('Blocked or invalid media parameters');
           return;
@@ -1439,7 +1464,13 @@
           showStatus('Blocked or invalid media parameters');
           return;
         }
-        if (!/\.(m3u8|m3u|ts|flv|mp4|webm|mp3|ogg|wav)$/.test(hlsUrl.pathname.toLowerCase())) {
+        var hlsLowerPath = hlsUrl.pathname.toLowerCase();
+        if (hlsUrl.protocol === 'wss:') {
+          if (!hlsLowerPath.endsWith('.flv') && !hlsLowerPath.endsWith('.ts')) {
+            showStatus('Blocked or invalid media parameters');
+            return;
+          }
+        } else if (!/\.(m3u8|m3u|ts|flv|mp4|webm|mp3|ogg|wav)$/.test(hlsLowerPath)) {
           showStatus('Blocked or invalid media parameters');
           return;
         }
