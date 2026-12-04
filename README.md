@@ -34,6 +34,7 @@ Append or update the URL hash fragment `#v=80&m=0&p=0&s=42&seq=3&loop=0` to cont
 - `loop`: `0` or `1` (default `0`)
 - `q`: target resolution height `0..4320` (default `0` = Auto; supported on YouTube, Vimeo, and VRCDN HLS)
 - `e`: live expected lobby elapsed time in seconds `0..86400` (default `0`; automatic post-ad & late-joiner drift resync on YouTube and VRCDN VOD)
+- `c`: captions `0` or `1` (default `0`; supported on YouTube, Vimeo, and VRCDN/HLS `<video>`)
 
 Supported live control targets: YouTube (`enablejsapi=1` `postMessage`), Vimeo (`postMessage`), SoundCloud (`postMessage`), and VRCDN (native HTML5 `<video>`).
 
@@ -49,4 +50,5 @@ For embedded surfaces where updating the URL reloads the page, send printable AS
 - `~l=0|1;` — loop
 - `~q=0..4320;` — target resolution height (`0` = Auto)
 - `~e=0..86400;` — live lobby elapsed time for drift resync
+- `~c=0|1;` — captions toggle
 

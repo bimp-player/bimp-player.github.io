@@ -152,7 +152,7 @@
       }
 
       function parseHashControls() {
-        var ctrl = { v: 100, m: 0, p: 0, s: 0, seq: 0, loop: 0, q: 0, e: 0 };
+        var ctrl = { v: 100, m: 0, p: 0, s: 0, seq: 0, loop: 0, q: 0, e: 0, c: 0 };
         var h = window.location.hash || '';
         if (h.charAt(0) === '#') {
           h = h.slice(1);
@@ -184,6 +184,8 @@
             ctrl.q = parseStrictInt(val, 0, 4320, ctrl.q);
           } else if (k === 'e') {
             ctrl.e = parseStrictInt(val, 0, 86400, ctrl.e);
+          } else if (k === 'c') {
+            ctrl.c = parseStrictInt(val, 0, 1, ctrl.c);
           }
         }
         return ctrl;
@@ -281,6 +283,12 @@
           n = parseStrictInt(val, 0, 86400, -1);
           if (n >= 0) {
             currentCtrl.e = n;
+            if (activeApplyFn) activeApplyFn(currentCtrl, false);
+          }
+        } else if (k === 'c') {
+          n = parseStrictInt(val, 0, 1, -1);
+          if (n >= 0) {
+            currentCtrl.c = n;
             if (activeApplyFn) activeApplyFn(currentCtrl, false);
           }
         }
@@ -413,6 +421,7 @@
         var unmutedForRealVideo = false;
         var prerollPollTimer = null;
         var lastYtQ = null;
+        var lastYtC = null;
         var lastDriftSyncAt = 0;
         var initialLoop = initialCtrl.loop === 1 ? 1 : 0;
 
@@ -504,6 +513,40 @@
           lastYtQ = q;
         }
 
+        function applyYtCaptions(enabled) {
+          try {
+            if (enabled) {
+              if (typeof ytPlayer.loadModule === 'function') {
+                ytPlayer.loadModule('captions');
+              }
+              var chosen = { languageCode: 'en' };
+              if (typeof ytPlayer.getOption === 'function') {
+                var list = ytPlayer.getOption('captions', 'tracklist');
+                if (Array.isArray(list) && list.length > 0) {
+                  chosen = list[0];
+                  for (var i = 0; i < list.length; i++) {
+                    if (list[i] && list[i].languageCode === 'en') {
+                      chosen = list[i];
+                      break;
+                    }
+                  }
+                }
+              }
+              if (typeof ytPlayer.setOption === 'function') {
+                ytPlayer.setOption('captions', 'track', chosen);
+              }
+            } else {
+              if (typeof ytPlayer.setOption === 'function') {
+                ytPlayer.setOption('captions', 'track', {});
+              }
+              if (typeof ytPlayer.unloadModule === 'function') {
+                ytPlayer.unloadModule('captions');
+              }
+            }
+            lastYtC = enabled ? 1 : 0;
+          } catch (e) {}
+        }
+
         function maybeSyncYtDrift(ctrl) {
           if (!ytReady || !ytPlayer || !ctrl || ctrl.p === 1 || ctrl.e <= 0) {
             return;
@@ -546,6 +589,9 @@
             if (ctrl.q !== lastYtQ) {
               applyYtQuality(ctrl.q);
             }
+            if (ctrl.c !== lastYtC) {
+              applyYtCaptions(ctrl.c === 1);
+            }
             if (ctrl.p === 1) {
               ytPlayer.pauseVideo();
             } else {
@@ -582,7 +628,8 @@
             playsinline: 1,
             enablejsapi: 1,
             origin: PAGE_ORIGIN,
-            loop: initialLoop
+            loop: initialLoop,
+            cc_load_policy: (currentCtrl && currentCtrl.c === 1) ? 1 : 0
           };
           if (startSec > 0) {
             playerVars.start = startSec;
@@ -605,6 +652,7 @@
                   ytPlayer.mute();
                   ytPlayer.setVolume(currentCtrl.v);
                   applyYtQuality(currentCtrl.q);
+                  applyYtCaptions(currentCtrl.c === 1);
                   if (currentCtrl.p === 1) {
                     ytPlayer.pauseVideo();
                   } else {
@@ -721,6 +769,17 @@
           }
         }
 
+        function applyVideoCaptions(enabled) {
+          try {
+            var tracks = video.textTracks;
+            if (!tracks) return;
+            var mode = enabled ? 'showing' : 'hidden';
+            for (var i = 0; i < tracks.length; i++) {
+              tracks[i].mode = mode;
+            }
+          } catch (e) {}
+        }
+
         function applyVrcdn(ctrl, doSeek) {
           video.volume = ctrl.v / 100;
           video.muted = ctrl.m === 1;
@@ -729,6 +788,7 @@
             hideUnmutePill();
           }
           applyHlsQuality(ctrl.q);
+          applyVideoCaptions(ctrl.c === 1);
           if (ctrl.p === 1) {
             video.pause();
           } else {
@@ -884,6 +944,7 @@
         }
         var vimeoFrame = mountIframe(VIMEO_ORIGIN + '/video/' + vimeoId + '?autoplay=1');
         var lastVimeoQ = null;
+        var lastVimeoC = null;
         function applyVimeo(ctrl, doSeek, forceQuality) {
           postJson(vimeoFrame, VIMEO_ORIGIN, { method: 'setVolume', value: ctrl.m === 1 ? 0 : ctrl.v / 100 });
           postJson(vimeoFrame, VIMEO_ORIGIN, { method: 'setLoop', value: ctrl.loop === 1 });
@@ -891,6 +952,14 @@
             var vimeoQ = ctrl.q === 0 ? 'auto' : String(ctrl.q) + 'p';
             postJson(vimeoFrame, VIMEO_ORIGIN, { method: 'setQuality', value: vimeoQ });
             lastVimeoQ = ctrl.q;
+          }
+          if (forceQuality || ctrl.c !== lastVimeoC) {
+            if (ctrl.c === 1) {
+              postJson(vimeoFrame, VIMEO_ORIGIN, { method: 'enableTextTrack', value: 'en' });
+            } else {
+              postJson(vimeoFrame, VIMEO_ORIGIN, { method: 'disableTextTrack' });
+            }
+            lastVimeoC = ctrl.c;
           }
           postJson(vimeoFrame, VIMEO_ORIGIN, { method: ctrl.p === 1 ? 'pause' : 'play' });
           if (doSeek) {
