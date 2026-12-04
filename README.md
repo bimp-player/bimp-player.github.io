@@ -36,3 +36,16 @@ Append or update the URL hash fragment `#v=80&m=0&p=0&s=42&seq=3&loop=0` to cont
 
 Supported live control targets: YouTube (`enablejsapi=1` `postMessage`), Vimeo (`postMessage`), SoundCloud (`postMessage`), and VRCDN (native HTML5 `<video>`).
 
+## Zero-Reload `keypress` Command Receiver
+
+For embedded surfaces where updating the URL reloads the page, send printable ASCII frames `~k=val;` via `keypress` (`WebPanel.OnKeyTyped(char)`):
+
+- `~v=0..100;` — volume
+- `~m=0|1;` — mute
+- `~p=0|1;` — pause/play
+- `~s=0..86400;` — absolute seek
+- `~d=-3600..3600;` — relative seek delta (e.g. `~d=-10;`, `~d=+10;`)
+- `~l=0|1;` — loop
+- `~q=0..4320;` — target resolution height (`0` = Auto)
+- `~e=0..86400;` — live lobby elapsed time for drift resync
+

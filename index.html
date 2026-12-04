@@ -86,6 +86,7 @@
       var lastSeq = 0;
       var currentCtrl = null;
       var activeApplyFn = null;
+      var activeGetTimeFn = null;
       var unmutePillEl = null;
       var unmuteWindowHandler = null;
 
@@ -130,6 +131,17 @@
 
       function parseStrictInt(raw, minVal, maxVal, fallback) {
         if (typeof raw !== 'string' || !/^\d{1,10}$/.test(raw)) {
+          return fallback;
+        }
+        var n = parseInt(raw, 10);
+        if (!isFinite(n) || n < minVal || n > maxVal) {
+          return fallback;
+        }
+        return n;
+      }
+
+      function parseStrictSignedInt(raw, minVal, maxVal, fallback) {
+        if (typeof raw !== 'string' || !/^[+-]?\d{1,5}$/.test(raw)) {
           return fallback;
         }
         var n = parseInt(raw, 10);
@@ -201,6 +213,114 @@
       }
 
       window.addEventListener('hashchange', handleHashChange);
+
+      var keyCmdActive = false;
+      var keyCmdBuf = '';
+
+      function dispatchKeyCommand(cmd) {
+        if (!cmd) return;
+        var eq = cmd.indexOf('=');
+        if (eq <= 0) return;
+        var k = cmd.slice(0, eq);
+        var val = cmd.slice(eq + 1);
+        if (!currentCtrl) {
+          currentCtrl = parseHashControls();
+        }
+        var n;
+        if (k === 'v') {
+          n = parseStrictInt(val, 0, 100, -1);
+          if (n >= 0) {
+            currentCtrl.v = n;
+            if (activeApplyFn) activeApplyFn(currentCtrl, false);
+          }
+        } else if (k === 'm') {
+          n = parseStrictInt(val, 0, 1, -1);
+          if (n >= 0) {
+            currentCtrl.m = n;
+            if (activeApplyFn) activeApplyFn(currentCtrl, false);
+          }
+        } else if (k === 'p') {
+          n = parseStrictInt(val, 0, 1, -1);
+          if (n >= 0) {
+            currentCtrl.p = n;
+            if (activeApplyFn) activeApplyFn(currentCtrl, false);
+          }
+        } else if (k === 's') {
+          n = parseStrictInt(val, 0, 86400, -1);
+          if (n >= 0) {
+            currentCtrl.s = n;
+            lastSeq += 1;
+            currentCtrl.seq = lastSeq;
+            if (activeApplyFn) activeApplyFn(currentCtrl, true);
+          }
+        } else if (k === 'd') {
+          var delta = parseStrictSignedInt(val, -3600, 3600, null);
+          if (delta !== null) {
+            var baseTime = activeGetTimeFn ? activeGetTimeFn() : currentCtrl.s;
+            var target = Math.round(baseTime + delta);
+            if (target < 0) target = 0;
+            if (target > 86400) target = 86400;
+            currentCtrl.s = target;
+            lastSeq += 1;
+            currentCtrl.seq = lastSeq;
+            if (activeApplyFn) activeApplyFn(currentCtrl, true);
+          }
+        } else if (k === 'l') {
+          n = parseStrictInt(val, 0, 1, -1);
+          if (n >= 0) {
+            currentCtrl.loop = n;
+            if (activeApplyFn) activeApplyFn(currentCtrl, false);
+          }
+        } else if (k === 'q') {
+          n = parseStrictInt(val, 0, 4320, -1);
+          if (n >= 0) {
+            currentCtrl.q = n;
+            if (activeApplyFn) activeApplyFn(currentCtrl, false);
+          }
+        } else if (k === 'e') {
+          n = parseStrictInt(val, 0, 86400, -1);
+          if (n >= 0) {
+            currentCtrl.e = n;
+            if (activeApplyFn) activeApplyFn(currentCtrl, false);
+          }
+        }
+      }
+
+      window.addEventListener('keypress', function (e) {
+        var ch = '';
+        if (typeof e.key === 'string' && e.key.length === 1) {
+          ch = e.key;
+        } else if (typeof e.charCode === 'number' && e.charCode >= 32 && e.charCode <= 126) {
+          ch = String.fromCharCode(e.charCode);
+        }
+        if (!ch) return;
+
+        if (ch === '~') {
+          keyCmdActive = true;
+          keyCmdBuf = '';
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (!keyCmdActive) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (ch === ';') {
+          var cmd = keyCmdBuf;
+          keyCmdActive = false;
+          keyCmdBuf = '';
+          dispatchKeyCommand(cmd);
+          return;
+        }
+        if (keyCmdBuf.length >= 64 || !/^[A-Za-z0-9=+-]$/.test(ch)) {
+          keyCmdActive = false;
+          keyCmdBuf = '';
+          return;
+        }
+        keyCmdBuf += ch;
+      }, true);
 
       function clearBody() {
         hideUnmutePill();
@@ -355,6 +475,17 @@
         }
 
         activeApplyFn = applyYt;
+        activeGetTimeFn = function () {
+          try {
+            if (ytReady && ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+              var t = ytPlayer.getCurrentTime();
+              if (isFinite(t) && t >= 0) {
+                return t;
+              }
+            }
+          } catch (e) {}
+          return currentCtrl ? currentCtrl.s : 0;
+        };
 
         function initPlayer() {
           var playerVars = {
@@ -568,6 +699,12 @@
         });
 
         activeApplyFn = applyVrcdn;
+        activeGetTimeFn = function () {
+          if (isFinite(video.currentTime) && video.currentTime >= 0) {
+            return video.currentTime;
+          }
+          return currentCtrl ? currentCtrl.s : 0;
+        };
 
         var isHls = urlObj.pathname.toLowerCase().endsWith('.m3u8');
         if (!isHls) {
