@@ -824,6 +824,10 @@
         }
       }
 
+      function isVrcdnHost(host) {
+        return /^([a-z0-9-]+\.)*vrcdn\.(live|cloud)$/.test((host || '').toLowerCase());
+      }
+
       function mountVrcdn(urlObj, initialCtrl) {
         clearBody();
         var lowerPath = urlObj.pathname.toLowerCase();
@@ -1009,6 +1013,16 @@
           var mpegtsPlayer = null;
           var mpegtsRetryCount = 0;
           var mpegtsRetryTimer = null;
+          var mpegtsCandidates = [];
+          if (isVrcdnHost(urlObj.hostname) && lowerPath.endsWith('.live.ts')) {
+            var flvPath = urlObj.pathname.replace(/\.live\.ts$/i, '.live.flv');
+            mpegtsCandidates.push({ type: 'flv', url: 'wss://' + urlObj.hostname + flvPath });
+            mpegtsCandidates.push({ type: 'flv', url: 'https://' + urlObj.hostname + flvPath });
+            mpegtsCandidates.push({ type: 'mpegts', url: urlObj.href });
+          } else {
+            mpegtsCandidates.push({ type: isFlv ? 'flv' : 'mpegts', url: urlObj.href });
+          }
+          var candidateIdx = 0;
 
           function destroyMpegts() {
             if (mpegtsPlayer) {
@@ -1040,15 +1054,16 @@
               );
               return;
             }
+            var cand = mpegtsCandidates[candidateIdx] || mpegtsCandidates[0];
             mpegtsPlayer = window.mpegts.createPlayer(
               {
-                type: isFlv ? 'flv' : 'mpegts',
+                type: cand.type,
                 isLive: true,
-                url: urlObj.href
+                url: cand.url
               },
               {
                 enableWorker: false,
-                enableStashBuffer: false,
+                enableStashBuffer: true,
                 stashInitialSize: 128,
                 liveBufferLatencyChasing: true,
                 liveBufferLatencyMaxLatency: 3.0,
@@ -1066,18 +1081,26 @@
                   'Codec unsupported in Steam browser',
                   "Steam's embedded browser requires VP9/AV1/Opus (H.264/AAC is not supported in Steam HTMLSurface).",
                   function () {
+                    candidateIdx = 0;
                     mpegtsRetryCount = 0;
                     startMpegts();
                   }
                 );
                 return;
               }
+              if (candidateIdx + 1 < mpegtsCandidates.length) {
+                candidateIdx += 1;
+                startMpegts();
+                return;
+              }
+              candidateIdx = 0;
               if (mpegtsRetryCount < 5) {
                 mpegtsRetryCount += 1;
                 showStreamOverlay(
                   'Stream offline / network error',
                   'Retrying automatically (' + String(mpegtsRetryCount) + '/5)...',
                   function () {
+                    candidateIdx = 0;
                     mpegtsRetryCount = 0;
                     startMpegts();
                   }
@@ -1088,6 +1111,7 @@
                   'Stream offline / network error',
                   'Stream did not respond after 5 automatic retries.',
                   function () {
+                    candidateIdx = 0;
                     mpegtsRetryCount = 0;
                     startMpegts();
                   }
