@@ -402,10 +402,29 @@
 
         var ytPlayer = null;
         var ytReady = false;
-        var realVideoUnmuteTried = false;
+        var unmutedForRealVideo = false;
+        var prerollPollTimer = null;
         var lastYtQ = null;
         var lastDriftSyncAt = 0;
         var initialLoop = initialCtrl.loop === 1 ? 1 : 0;
+
+        function isRealVideoPlaying() {
+          if (!ytReady || !ytPlayer) {
+            return false;
+          }
+          try {
+            if (typeof ytPlayer.getPlayerState !== 'function' || ytPlayer.getPlayerState() !== 1) {
+              return false;
+            }
+            if (typeof ytPlayer.getVideoData !== 'function') {
+              return false;
+            }
+            var vd = ytPlayer.getVideoData();
+            return !!(vd && vd.video_id === ytId);
+          } catch (e) {
+            return false;
+          }
+        }
 
         function showYtUnmutePill() {
           showUnmutePill(function () {
@@ -420,6 +439,50 @@
               }
             } catch (err) {}
           });
+        }
+
+        function checkPrerollFinished() {
+          if (unmutedForRealVideo || !ytReady || !ytPlayer) {
+            return;
+          }
+          if (!isRealVideoPlaying()) {
+            try {
+              ytPlayer.mute();
+            } catch (err) {}
+            return;
+          }
+          unmutedForRealVideo = true;
+          if (prerollPollTimer !== null) {
+            window.clearInterval(prerollPollTimer);
+            prerollPollTimer = null;
+          }
+          maybeSyncYtDrift(currentCtrl);
+          if (currentCtrl && currentCtrl.m !== 1) {
+            try {
+              ytPlayer.unMute();
+              ytPlayer.setVolume(currentCtrl.v);
+            } catch (err) {}
+            window.setTimeout(function () {
+              if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1 || currentCtrl.m === 1) {
+                return;
+              }
+              var state = -1;
+              var stillMuted = false;
+              try {
+                state = ytPlayer.getPlayerState();
+                stillMuted = typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted();
+              } catch (err) {}
+              if (state !== 1 || stillMuted) {
+                try {
+                  ytPlayer.mute();
+                  ytPlayer.playVideo();
+                } catch (err) {}
+                showYtUnmutePill();
+              } else {
+                hideUnmutePill();
+              }
+            }, 450);
+          }
         }
 
         function applyYtQuality(q) {
@@ -465,7 +528,7 @@
           }
           try {
             ytPlayer.setVolume(ctrl.v);
-            if (ctrl.m === 1) {
+            if (ctrl.m === 1 || (!unmutedForRealVideo && !isRealVideoPlaying())) {
               ytPlayer.mute();
               hideUnmutePill();
             } else {
@@ -505,7 +568,7 @@
         function initPlayer() {
           var playerVars = {
             autoplay: 1,
-            mute: (currentCtrl && currentCtrl.m === 1) ? 1 : 0,
+            mute: 1,
             rel: 0,
             modestbranding: 1,
             playsinline: 1,
@@ -531,12 +594,8 @@
                 ytPlayer = e.target;
                 ytReady = true;
                 try {
+                  ytPlayer.mute();
                   ytPlayer.setVolume(currentCtrl.v);
-                  if (currentCtrl.m === 1) {
-                    ytPlayer.mute();
-                  } else {
-                    ytPlayer.unMute();
-                  }
                   applyYtQuality(currentCtrl.q);
                   if (currentCtrl.p === 1) {
                     ytPlayer.pauseVideo();
@@ -544,71 +603,24 @@
                     ytPlayer.playVideo();
                   }
                 } catch (err) {}
-                window.setTimeout(function () {
-                  if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1) {
-                    return;
-                  }
-                  var state = -1;
-                  try {
-                    state = ytPlayer.getPlayerState();
-                  } catch (err) {}
-                  if (state !== 1 && state !== 3) {
-                    try {
-                      ytPlayer.mute();
-                      ytPlayer.playVideo();
-                    } catch (err) {}
-                    if (currentCtrl.m !== 1) {
-                      showYtUnmutePill();
-                    }
-                  }
-                }, 1500);
+                if (prerollPollTimer === null && !unmutedForRealVideo) {
+                  prerollPollTimer = window.setInterval(checkPrerollFinished, 300);
+                }
+                checkPrerollFinished();
               },
               onStateChange: function (e) {
                 if (e.data !== 1) {
                   return;
                 }
-                maybeSyncYtDrift(currentCtrl);
-                var mutedNow = false;
-                var isRealVideo = true;
-                try {
-                  mutedNow = typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted();
-                  if (typeof ytPlayer.getVideoData === 'function') {
-                    var vd = ytPlayer.getVideoData();
-                    if (vd && vd.video_id && vd.video_id !== ytId) {
-                      isRealVideo = false;
-                    }
-                  }
-                } catch (err) {}
-                if (!mutedNow) {
-                  hideUnmutePill();
-                  return;
-                }
-                if (isRealVideo && currentCtrl && currentCtrl.m !== 1 && !realVideoUnmuteTried) {
-                  realVideoUnmuteTried = true;
+                if (!unmutedForRealVideo) {
+                  checkPrerollFinished();
+                } else {
+                  maybeSyncYtDrift(currentCtrl);
                   try {
-                    ytPlayer.unMute();
-                    ytPlayer.setVolume(currentCtrl.v);
-                  } catch (err) {}
-                  window.setTimeout(function () {
-                    if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1 || currentCtrl.m === 1) {
-                      return;
-                    }
-                    var state = -1;
-                    var stillMuted = false;
-                    try {
-                      state = ytPlayer.getPlayerState();
-                      stillMuted = typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted();
-                    } catch (err) {}
-                    if (state !== 1 || stillMuted) {
-                      try {
-                        ytPlayer.mute();
-                        ytPlayer.playVideo();
-                      } catch (err) {}
-                      showYtUnmutePill();
-                    } else {
+                    if (typeof ytPlayer.isMuted === 'function' && !ytPlayer.isMuted()) {
                       hideUnmutePill();
                     }
-                  }, 500);
+                  } catch (err) {}
                 }
               }
             }
