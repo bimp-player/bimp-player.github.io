@@ -322,6 +322,14 @@
         keyCmdBuf += ch;
       }, true);
 
+      window.addEventListener('blur', function () {
+        window.setTimeout(function () {
+          try {
+            window.focus();
+          } catch (e) {}
+        }, 250);
+      });
+
       function clearBody() {
         hideUnmutePill();
         while (document.body.firstChild) {
