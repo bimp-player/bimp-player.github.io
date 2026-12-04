@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://clips.twitch.tv https://player.vimeo.com https://w.soundcloud.com https://bandcamp.com https://*.bandcamp.com; media-src https://vrcdn.live https://*.vrcdn.live https://vrcdn.cloud https://*.vrcdn.cloud blob:; connect-src https://vrcdn.live https://*.vrcdn.live https://vrcdn.cloud https://*.vrcdn.cloud; img-src https:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://clips.twitch.tv https://player.vimeo.com https://w.soundcloud.com https://bandcamp.com https://*.bandcamp.com; media-src https://vrcdn.live https://*.vrcdn.live https://vrcdn.cloud https://*.vrcdn.cloud blob:; connect-src https://vrcdn.live https://*.vrcdn.live https://vrcdn.cloud https://*.vrcdn.cloud; img-src https:;">
   <title>BIMP Media Player</title>
   <style>
     html, body {
@@ -17,7 +17,7 @@
       color: #e5e7eb;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     }
-    iframe, video {
+    iframe, video, #yt-player {
       width: 100%;
       height: 100%;
       border: 0;
@@ -48,6 +48,26 @@
       color: #9ca3af;
       margin: 0;
     }
+    .unmute-pill {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 9999;
+      padding: 8px 14px;
+      border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(17, 24, 39, 0.88);
+      color: #f9fafb;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      user-select: none;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+    .unmute-pill:hover {
+      background: rgba(31, 41, 55, 0.96);
+    }
   </style>
 </head>
 <body>
@@ -57,14 +77,56 @@
 
       var TWITCH_PARENT = 'bimp-player.github.io';
       var YT_ORIGIN = 'https://www.youtube-nocookie.com';
+      var PAGE_ORIGIN = 'https://bimp-player.github.io';
       var VIMEO_ORIGIN = 'https://player.vimeo.com';
       var SC_ORIGIN = 'https://w.soundcloud.com';
-      var PAGE_ORIGIN_ENCODED = 'https%3A%2F%2Fbimp-player.github.io';
+      var YT_API_URL = 'https://www.youtube.com/iframe_api';
       var HLS_JS_URL = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js';
 
       var lastSeq = 0;
       var currentCtrl = null;
       var activeApplyFn = null;
+      var unmutePillEl = null;
+      var unmuteWindowHandler = null;
+
+      function hideUnmutePill() {
+        if (unmutePillEl && unmutePillEl.parentNode) {
+          unmutePillEl.parentNode.removeChild(unmutePillEl);
+        }
+        unmutePillEl = null;
+        if (unmuteWindowHandler) {
+          window.removeEventListener('click', unmuteWindowHandler, true);
+          unmuteWindowHandler = null;
+        }
+      }
+
+      function showUnmutePill(onUnmute) {
+        hideUnmutePill();
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'unmute-pill';
+        btn.textContent = 'Click screen to unmute';
+
+        function triggerUnmute() {
+          hideUnmutePill();
+          if (typeof onUnmute === 'function') {
+            onUnmute();
+          }
+        }
+
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          triggerUnmute();
+        });
+
+        unmuteWindowHandler = function () {
+          triggerUnmute();
+        };
+        window.addEventListener('click', unmuteWindowHandler, true);
+
+        unmutePillEl = btn;
+        document.body.appendChild(btn);
+      }
 
       function parseStrictInt(raw, minVal, maxVal, fallback) {
         if (typeof raw !== 'string' || !/^\d{1,10}$/.test(raw)) {
@@ -125,6 +187,7 @@
       window.addEventListener('hashchange', handleHashChange);
 
       function clearBody() {
+        hideUnmutePill();
         while (document.body.firstChild) {
           document.body.removeChild(document.body.firstChild);
         }
@@ -170,24 +233,6 @@
         } catch (e) {}
       }
 
-      function scheduleIframeRetries(iframe, applyFn) {
-        iframe.addEventListener('load', function () {
-          if (currentCtrl) {
-            applyFn(currentCtrl, false);
-          }
-          window.setTimeout(function () {
-            if (currentCtrl) {
-              applyFn(currentCtrl, false);
-            }
-          }, 800);
-          window.setTimeout(function () {
-            if (currentCtrl) {
-              applyFn(currentCtrl, false);
-            }
-          }, 1800);
-        });
-      }
-
       function parseStrictHttpsUrl(raw) {
         if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) {
           return null;
@@ -213,6 +258,137 @@
         return u;
       }
 
+      function mountYouTube(ytId, startSec, initialCtrl) {
+        clearBody();
+        var container = document.createElement('div');
+        container.id = 'yt-player';
+        document.body.appendChild(container);
+
+        var ytPlayer = null;
+        var ytReady = false;
+        var unmuteAttempted = false;
+        var initialLoop = initialCtrl.loop === 1 ? 1 : 0;
+
+        function applyYt(ctrl, doSeek) {
+          if (!ytReady || !ytPlayer) {
+            return;
+          }
+          try {
+            ytPlayer.setVolume(ctrl.v);
+            if (ctrl.m === 1) {
+              ytPlayer.mute();
+              hideUnmutePill();
+            } else {
+              ytPlayer.unMute();
+              ytPlayer.setVolume(ctrl.v);
+            }
+            if (ctrl.p === 1) {
+              ytPlayer.pauseVideo();
+            } else {
+              ytPlayer.playVideo();
+            }
+            if (doSeek) {
+              ytPlayer.seekTo(ctrl.s, true);
+            }
+          } catch (e) {}
+        }
+
+        activeApplyFn = applyYt;
+
+        function initPlayer() {
+          var playerVars = {
+            autoplay: 1,
+            mute: 1,
+            rel: 0,
+            modestbranding: 1,
+            playsinline: 1,
+            enablejsapi: 1,
+            origin: PAGE_ORIGIN,
+            loop: initialLoop
+          };
+          if (startSec > 0) {
+            playerVars.start = startSec;
+          }
+          if (initialLoop === 1) {
+            playerVars.playlist = ytId;
+          }
+
+          ytPlayer = new window.YT.Player('yt-player', {
+            width: '100%',
+            height: '100%',
+            host: YT_ORIGIN,
+            videoId: ytId,
+            playerVars: playerVars,
+            events: {
+              onReady: function (e) {
+                ytPlayer = e.target;
+                ytReady = true;
+                try {
+                  ytPlayer.setVolume(currentCtrl.v);
+                  if (currentCtrl.p === 1) {
+                    ytPlayer.pauseVideo();
+                  } else {
+                    ytPlayer.playVideo();
+                  }
+                } catch (err) {}
+              },
+              onStateChange: function (e) {
+                if (e.data === 1 && !unmuteAttempted) {
+                  unmuteAttempted = true;
+                  if (currentCtrl && currentCtrl.m !== 1) {
+                    try {
+                      ytPlayer.unMute();
+                      ytPlayer.setVolume(currentCtrl.v);
+                    } catch (err) {}
+                    window.setTimeout(function () {
+                      if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1 || currentCtrl.m === 1) {
+                        return;
+                      }
+                      var state = -1;
+                      var mutedNow = false;
+                      try {
+                        state = ytPlayer.getPlayerState();
+                        mutedNow = typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted();
+                      } catch (err) {}
+                      if (state !== 1 || mutedNow) {
+                        try {
+                          ytPlayer.mute();
+                          ytPlayer.playVideo();
+                        } catch (err) {}
+                        showUnmutePill(function () {
+                          if (!ytReady || !ytPlayer || !currentCtrl) {
+                            return;
+                          }
+                          try {
+                            ytPlayer.unMute();
+                            ytPlayer.setVolume(currentCtrl.v);
+                            if (currentCtrl.p !== 1) {
+                              ytPlayer.playVideo();
+                            }
+                          } catch (err) {}
+                        });
+                      }
+                    }, 400);
+                  }
+                }
+              }
+            }
+          });
+        }
+
+        if (window.YT && window.YT.Player) {
+          initPlayer();
+        } else {
+          window.onYouTubeIframeAPIReady = initPlayer;
+          var apiScript = document.createElement('script');
+          apiScript.src = YT_API_URL;
+          apiScript.onerror = function () {
+            showStatus('YouTube player unavailable', 'Failed to load YouTube IFrame API.');
+          };
+          document.head.appendChild(apiScript);
+        }
+      }
+
       function mountVrcdn(urlObj, initialCtrl) {
         clearBody();
         var video = document.createElement('video');
@@ -229,14 +405,39 @@
           lastSeq = initialCtrl.seq;
         }
 
+        function tryPlayVideo() {
+          var playPromise = video.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(function (err) {
+              if (err && err.name === 'NotAllowedError' && !video.muted) {
+                video.muted = true;
+                video.play().catch(function () {});
+                showUnmutePill(function () {
+                  if (!currentCtrl) {
+                    return;
+                  }
+                  video.muted = currentCtrl.m === 1;
+                  video.volume = currentCtrl.v / 100;
+                  if (currentCtrl.p !== 1) {
+                    video.play().catch(function () {});
+                  }
+                });
+              }
+            });
+          }
+        }
+
         function applyVrcdn(ctrl, doSeek) {
           video.volume = ctrl.v / 100;
           video.muted = ctrl.m === 1;
           video.loop = ctrl.loop === 1;
+          if (ctrl.m === 1) {
+            hideUnmutePill();
+          }
           if (ctrl.p === 1) {
             video.pause();
           } else {
-            video.play().catch(function () {});
+            tryPlayVideo();
           }
           if (doSeek) {
             if (isFinite(video.duration) && video.duration > 0) {
@@ -264,7 +465,7 @@
         if (!isHls) {
           video.src = urlObj.href;
           if (initialCtrl.p !== 1) {
-            video.play().catch(function () {});
+            tryPlayVideo();
           }
           return;
         }
@@ -338,26 +539,7 @@
           }
           lastSeq = currentCtrl.seq;
         }
-        var ytSrc = YT_ORIGIN + '/embed/' + ytId +
-          '?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=' + PAGE_ORIGIN_ENCODED;
-        if (startSec > 0) {
-          ytSrc += '&start=' + String(startSec);
-        }
-        if (currentCtrl.loop === 1) {
-          ytSrc += '&loop=1&playlist=' + ytId;
-        }
-        var ytFrame = mountIframe(ytSrc);
-        function applyYt(ctrl, doSeek) {
-          var effectiveVol = ctrl.m === 1 ? 0 : ctrl.v;
-          postJson(ytFrame, YT_ORIGIN, { event: 'command', func: 'setVolume', args: [effectiveVol] });
-          postJson(ytFrame, YT_ORIGIN, { event: 'command', func: ctrl.m === 1 ? 'mute' : 'unMute', args: [] });
-          postJson(ytFrame, YT_ORIGIN, { event: 'command', func: ctrl.p === 1 ? 'pauseVideo' : 'playVideo', args: [] });
-          if (doSeek) {
-            postJson(ytFrame, YT_ORIGIN, { event: 'command', func: 'seekTo', args: [ctrl.s, true] });
-          }
-        }
-        activeApplyFn = applyYt;
-        scheduleIframeRetries(ytFrame, applyYt);
+        mountYouTube(ytId, startSec, currentCtrl);
         return;
       }
 
