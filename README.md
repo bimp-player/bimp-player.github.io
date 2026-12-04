@@ -18,8 +18,8 @@ Hardened, full-bleed static media player wrapper hosted on GitHub Pages (`https:
 | Twitch Clip | `?p=twitch&kind=clip&id=<slug>` | `id`: `^[A-Za-z0-9_-]{1,120}$` |
 | Vimeo | `?p=vimeo&id=<videoId>` | `id`: `^[0-9]{1,20}$` |
 | SoundCloud | `?p=sc&url=<encoded-https-url>` | `https:`, no credentials, default port, `(www.|m.)?soundcloud.com` |
-| VRCDN | `?p=vrcdn&url=<encoded-https-url>` | `https:`, no credentials, default port, `^([a-z0-9-]+\.)*vrcdn\.(live\|cloud)$` (HLS `.m3u8`/`.m3u` via `hls.js`) |
-| Custom HTTPS Stream | `?p=hls&url=<encoded-https-url>` | `https:`, no credentials, default port, public DNS hostname (blocks IP literals, `localhost`, `.local`, `.internal`, `.arpa`), extension in `.m3u8`, `.m3u`, `.mp4`, `.webm`, `.mp3`, `.ogg`, `.wav` |
+| VRCDN | `?p=vrcdn&url=<encoded-https-url>` | `https:`, no credentials, default port, `^([a-z0-9-]+\.)*vrcdn\.(live\|cloud)$` (`.ts`/`.flv` via `mpegts.js`, `.m3u8`/`.m3u` via `hls.js`) |
+| Custom HTTPS Stream | `?p=hls&url=<encoded-https-url>` | `https:`, no credentials, default port, public DNS hostname (blocks IP literals, `localhost`, `.local`, `.internal`, `.arpa`), extension in `.m3u8`, `.m3u`, `.ts`, `.flv`, `.mp4`, `.webm`, `.mp3`, `.ogg`, `.wav` |
 | Bandcamp | `?p=bc&url=<encoded-https-url>` | `https:`, no credentials, default port, `^([a-z0-9-]+\.)*bandcamp\.com$` |
 
 ## Live Hash Controls (Zero Page Reload)

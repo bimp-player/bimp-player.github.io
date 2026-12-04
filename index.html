@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://clips.twitch.tv https://player.vimeo.com https://w.soundcloud.com https://bandcamp.com https://*.bandcamp.com; media-src https: blob:; connect-src https:; img-src https:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://clips.twitch.tv https://player.vimeo.com https://w.soundcloud.com https://bandcamp.com https://*.bandcamp.com; media-src https: blob:; connect-src https: wss://vrcdn.live wss://*.vrcdn.live; img-src https:;">
   <title>BIMP Media Player</title>
   <style>
     html, body {
@@ -110,6 +110,7 @@
       var SC_ORIGIN = 'https://w.soundcloud.com';
       var YT_API_URL = 'https://www.youtube.com/iframe_api';
       var HLS_JS_URL = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js';
+      var MPEGTS_JS_URL = 'https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.min.js';
 
       var lastSeq = 0;
       var currentCtrl = null;
@@ -820,19 +821,12 @@
         }
       }
 
-      function isVrcdnHost(host) {
-        return /^([a-z0-9-]+\.)*vrcdn\.(live|cloud)$/.test((host || '').toLowerCase());
-      }
-
       function mountVrcdn(urlObj, initialCtrl) {
         clearBody();
-        var targetUrl = new URL(urlObj.href);
-        var lowerPath = targetUrl.pathname.toLowerCase();
-        if (isVrcdnHost(targetUrl.hostname) && lowerPath.endsWith('.live.ts')) {
-          targetUrl.pathname = targetUrl.pathname.slice(0, -8) + '.live.m3u8';
-          lowerPath = targetUrl.pathname.toLowerCase();
-        }
+        var lowerPath = urlObj.pathname.toLowerCase();
         var isHls = lowerPath.endsWith('.m3u8') || lowerPath.endsWith('.m3u');
+        var isMpegTs = lowerPath.endsWith('.ts');
+        var isFlv = lowerPath.endsWith('.flv');
 
         var video = document.createElement('video');
         video.autoplay = initialCtrl.p !== 1;
@@ -1008,6 +1002,113 @@
           return currentCtrl ? currentCtrl.s : 0;
         };
 
+        if (isMpegTs || isFlv) {
+          var mpegtsPlayer = null;
+          var mpegtsRetryCount = 0;
+          var mpegtsRetryTimer = null;
+
+          function destroyMpegts() {
+            if (mpegtsPlayer) {
+              try { mpegtsPlayer.pause(); } catch (e) {}
+              try { mpegtsPlayer.unload(); } catch (e) {}
+              try { mpegtsPlayer.detachMediaElement(); } catch (e) {}
+              try { mpegtsPlayer.destroy(); } catch (e) {}
+              mpegtsPlayer = null;
+            }
+          }
+
+          video.addEventListener('playing', function () {
+            mpegtsRetryCount = 0;
+            hideStreamOverlay();
+          });
+
+          function startMpegts() {
+            if (mpegtsRetryTimer !== null) {
+              window.clearTimeout(mpegtsRetryTimer);
+              mpegtsRetryTimer = null;
+            }
+            destroyMpegts();
+            hideStreamOverlay();
+            if (!window.mpegts || !window.mpegts.isSupported()) {
+              showStreamOverlay(
+                'Live stream unsupported',
+                'This browser does not support MSE live playback.',
+                null
+              );
+              return;
+            }
+            mpegtsPlayer = window.mpegts.createPlayer(
+              {
+                type: isFlv ? 'flv' : 'mpegts',
+                isLive: true,
+                url: urlObj.href
+              },
+              {
+                enableWorker: false,
+                enableStashBuffer: false,
+                stashInitialSize: 128,
+                liveBufferLatencyChasing: true,
+                liveBufferLatencyMaxLatency: 3.0,
+                liveBufferLatencyMinRemain: 0.5
+              }
+            );
+            mpegtsPlayer.on(window.mpegts.Events.ERROR, function (errorType, errorDetail) {
+              var detailStr = String(errorDetail || '').toLowerCase();
+              var isMediaErr = (window.mpegts.ErrorTypes && errorType === window.mpegts.ErrorTypes.MEDIA_ERROR) ||
+                detailStr.indexOf('codec') >= 0 ||
+                detailStr.indexOf('media') >= 0;
+              destroyMpegts();
+              if (isMediaErr) {
+                showStreamOverlay(
+                  'Codec unsupported in Steam browser',
+                  "Steam's embedded browser requires VP9/AV1/Opus (H.264/AAC is not supported in Steam HTMLSurface).",
+                  function () {
+                    mpegtsRetryCount = 0;
+                    startMpegts();
+                  }
+                );
+                return;
+              }
+              if (mpegtsRetryCount < 5) {
+                mpegtsRetryCount += 1;
+                showStreamOverlay(
+                  'Stream offline / network error',
+                  'Retrying automatically (' + String(mpegtsRetryCount) + '/5)...',
+                  function () {
+                    mpegtsRetryCount = 0;
+                    startMpegts();
+                  }
+                );
+                mpegtsRetryTimer = window.setTimeout(startMpegts, 8000);
+              } else {
+                showStreamOverlay(
+                  'Stream offline / network error',
+                  'Stream did not respond after 5 automatic retries.',
+                  function () {
+                    mpegtsRetryCount = 0;
+                    startMpegts();
+                  }
+                );
+              }
+            });
+            mpegtsPlayer.attachMediaElement(video);
+            mpegtsPlayer.load();
+            if (!currentCtrl || currentCtrl.p !== 1) {
+              tryPlayVideo();
+            }
+          }
+
+          var tsScript = document.createElement('script');
+          tsScript.src = MPEGTS_JS_URL;
+          tsScript.crossOrigin = 'anonymous';
+          tsScript.onload = startMpegts;
+          tsScript.onerror = function () {
+            showStreamOverlay('Live player unavailable', 'Failed to load mpegts.js.', null);
+          };
+          document.head.appendChild(tsScript);
+          return;
+        }
+
         if (!isHls) {
           video.addEventListener('error', function () {
             showStreamOverlay(
@@ -1016,7 +1117,7 @@
               null
             );
           });
-          video.src = targetUrl.href;
+          video.src = urlObj.href;
           if (initialCtrl.p !== 1) {
             tryPlayVideo();
           }
@@ -1030,7 +1131,7 @@
           if (window.Hls && window.Hls.isSupported()) {
             var hls = new window.Hls({ enableWorker: false });
             hlsInstance = hls;
-            hls.loadSource(targetUrl.href);
+            hls.loadSource(urlObj.href);
             hls.attachMedia(video);
             hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
               manifestRetryCount = 0;
@@ -1064,7 +1165,7 @@
                   }
                   hideStreamOverlay();
                   try {
-                    hls.loadSource(targetUrl.href);
+                    hls.loadSource(urlObj.href);
                     hls.startLoad();
                   } catch (err) {}
                 };
@@ -1100,7 +1201,7 @@
               } catch (err) {}
             });
           } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-            video.src = targetUrl.href;
+            video.src = urlObj.href;
             if (currentCtrl) {
               applyVrcdn(currentCtrl, false);
             }
@@ -1110,7 +1211,7 @@
         };
         script.onerror = function () {
           if (video.canPlayType('application/vnd.apple.mpegurl')) {
-            video.src = targetUrl.href;
+            video.src = urlObj.href;
             if (currentCtrl) {
               applyVrcdn(currentCtrl, false);
             }
@@ -1277,14 +1378,37 @@
         return;
       }
 
-      if (provider === 'vrcdn') {
-        var vrUrl = parseStrictHttpsUrl(params.get('url'));
-        if (!vrUrl) {
-          showStatus('Blocked or invalid media parameters');
-          return;
+      function parseStrictVrcdnUrl(raw) {
+        if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) {
+          return null;
         }
-        var vrHost = vrUrl.hostname.toLowerCase();
-        if (!/^([a-z0-9-]+\.)*vrcdn\.(live|cloud)$/.test(vrHost)) {
+        var u;
+        try {
+          u = new URL(raw);
+        } catch (e) {
+          return null;
+        }
+        if (u.protocol !== 'https:' && u.protocol !== 'wss:') {
+          return null;
+        }
+        if (u.username !== '' || u.password !== '') {
+          return null;
+        }
+        if (u.port !== '' && u.port !== '443') {
+          return null;
+        }
+        if (!u.pathname || u.pathname === '/') {
+          return null;
+        }
+        if (!/^([a-z0-9-]+\.)*vrcdn\.(live|cloud)$/.test(u.hostname.toLowerCase())) {
+          return null;
+        }
+        return u;
+      }
+
+      if (provider === 'vrcdn') {
+        var vrUrl = parseStrictVrcdnUrl(params.get('url'));
+        if (!vrUrl) {
           showStatus('Blocked or invalid media parameters');
           return;
         }
@@ -1315,7 +1439,7 @@
           showStatus('Blocked or invalid media parameters');
           return;
         }
-        if (!/\.(m3u8|m3u|mp4|webm|mp3|ogg|wav)$/.test(hlsUrl.pathname.toLowerCase())) {
+        if (!/\.(m3u8|m3u|ts|flv|mp4|webm|mp3|ogg|wav)$/.test(hlsUrl.pathname.toLowerCase())) {
           showStatus('Blocked or invalid media parameters');
           return;
         }
