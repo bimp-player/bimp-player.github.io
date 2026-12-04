@@ -25,7 +25,7 @@
       background: #000;
     }
     iframe, video {
-      filter: brightness(0.96) contrast(1.06) saturate(1.06);
+      filter: url(#bimp-gamma);
     }
     .status {
       width: 100%;
@@ -428,11 +428,43 @@
         document.body.appendChild(catcher);
       }
 
+      function ensureGammaFilter() {
+        var ns = 'http://www.w3.org/2000/svg';
+        var svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.style.position = 'fixed';
+        svg.style.width = '0';
+        svg.style.height = '0';
+        svg.style.pointerEvents = 'none';
+
+        var defs = document.createElementNS(ns, 'defs');
+        var filter = document.createElementNS(ns, 'filter');
+        filter.setAttribute('id', 'bimp-gamma');
+        filter.setAttribute('color-interpolation-filters', 'sRGB');
+
+        var transfer = document.createElementNS(ns, 'feComponentTransfer');
+        var funcs = ['feFuncR', 'feFuncG', 'feFuncB'];
+        for (var i = 0; i < funcs.length; i++) {
+          var fn = document.createElementNS(ns, funcs[i]);
+          fn.setAttribute('type', 'gamma');
+          fn.setAttribute('amplitude', '1');
+          fn.setAttribute('exponent', '1.55');
+          fn.setAttribute('offset', '0');
+          transfer.appendChild(fn);
+        }
+
+        filter.appendChild(transfer);
+        defs.appendChild(filter);
+        svg.appendChild(defs);
+        document.body.appendChild(svg);
+      }
+
       function clearBody() {
         hideUnmutePill();
         while (document.body.firstChild) {
           document.body.removeChild(document.body.firstChild);
         }
+        ensureGammaFilter();
         ensureWheelCatcher();
       }
 
