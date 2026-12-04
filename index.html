@@ -99,6 +99,16 @@
     .retry-btn:hover {
       background: rgba(55, 65, 81, 0.98);
     }
+    .wheel-catcher {
+      position: fixed;
+      left: 0;
+      top: 0;
+      width: 2px;
+      height: 2px;
+      z-index: 99999;
+      pointer-events: auto;
+      background: transparent;
+    }
   </style>
 </head>
 <body>
@@ -371,11 +381,59 @@
         }, 250);
       });
 
+      window.addEventListener('wheel', function (e) {
+        if (!e || typeof e.deltaY !== 'number' || !isFinite(e.deltaY)) {
+          return;
+        }
+        var absCode = Math.round(Math.abs(e.deltaY) / 40);
+        if (absCode < 100000) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        var op = Math.floor(absCode / 100000);
+        var val = absCode % 100000;
+        if (!currentCtrl) {
+          currentCtrl = parseHashControls();
+        }
+        if (op === 1 && val >= 0 && val <= 100) {
+          currentCtrl.v = val;
+          if (activeApplyFn) activeApplyFn(currentCtrl, false);
+        } else if (op === 2 && (val === 0 || val === 1)) {
+          currentCtrl.m = val;
+          if (activeApplyFn) activeApplyFn(currentCtrl, false);
+        } else if (op === 3 && (val === 0 || val === 1)) {
+          currentCtrl.p = val;
+          if (activeApplyFn) activeApplyFn(currentCtrl, false);
+        } else if (op === 4 && (val === 0 || val === 1)) {
+          currentCtrl.loop = val;
+          if (activeApplyFn) activeApplyFn(currentCtrl, false);
+        } else if (op === 5 && val >= 0 && val <= 4320) {
+          currentCtrl.q = val;
+          if (activeApplyFn) activeApplyFn(currentCtrl, false);
+        } else if (op === 6 && (val === 0 || val === 1)) {
+          currentCtrl.c = val;
+          if (activeApplyFn) activeApplyFn(currentCtrl, false);
+        } else if (op === 7 && val >= 0 && val <= 86400) {
+          currentCtrl.s = val;
+          lastSeq += 1;
+          currentCtrl.seq = lastSeq;
+          if (activeApplyFn) activeApplyFn(currentCtrl, true);
+        }
+      }, { capture: true, passive: false });
+
+      function ensureWheelCatcher() {
+        var catcher = document.createElement('div');
+        catcher.className = 'wheel-catcher';
+        document.body.appendChild(catcher);
+      }
+
       function clearBody() {
         hideUnmutePill();
         while (document.body.firstChild) {
           document.body.removeChild(document.body.firstChild);
         }
+        ensureWheelCatcher();
       }
 
       function showStatus(title, subtitle) {
@@ -542,7 +600,7 @@
           }
           if (mutedForAd) {
             mutedForAd = false;
-            if (currentCtrl && currentCtrl.m !== 1) {
+            if (currentCtrl && currentCtrl.m !== 1 && currentCtrl.v > 0) {
               try {
                 ytPlayer.unMute();
                 ytPlayer.setVolume(currentCtrl.v);
@@ -550,7 +608,7 @@
                 lastYtV = currentCtrl.v;
               } catch (err) {}
               window.setTimeout(function () {
-                if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1 || currentCtrl.m === 1 || isYtAdActive()) {
+                if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1 || currentCtrl.m === 1 || currentCtrl.v <= 0 || isYtAdActive()) {
                   return;
                 }
                 var st = -1;
@@ -660,7 +718,7 @@
               ytPlayer.setVolume(ctrl.v);
               lastYtV = ctrl.v;
             }
-            var wantMuted = (ctrl.m === 1) || isYtAdActive();
+            var wantMuted = (ctrl.m === 1) || (ctrl.v <= 0) || isYtAdActive();
             if (ctrl.m === 1) {
               hideUnmutePill();
             }
