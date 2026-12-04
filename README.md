@@ -1,6 +1,6 @@
 # bimp-player
 
-Hardened, full-bleed static media player wrapper hosted on GitHub Pages (`https://claw256.github.io/bimp-player/`) for the **BIMP** s&box media player.
+Hardened, full-bleed static media player wrapper hosted on GitHub Pages (`https://bimp-player.github.io/`) for the **BIMP** s&box media player.
 
 ## Security Model
 - Strict `<meta http-equiv="Content-Security-Policy">` allowlisting only approved embed/media origins.
