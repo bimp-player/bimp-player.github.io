@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://clips.twitch.tv https://player.vimeo.com https://w.soundcloud.com https://bandcamp.com https://*.bandcamp.com; media-src https://vrcdn.live https://*.vrcdn.live https://vrcdn.cloud https://*.vrcdn.cloud blob:; connect-src https://vrcdn.live https://*.vrcdn.live https://vrcdn.cloud https://*.vrcdn.cloud; img-src https:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://clips.twitch.tv https://player.vimeo.com https://w.soundcloud.com https://bandcamp.com https://*.bandcamp.com; media-src https: blob:; connect-src https:; img-src https:;">
   <title>BIMP Media Player</title>
   <style>
     html, body {
@@ -769,7 +769,8 @@
           return currentCtrl ? currentCtrl.s : 0;
         };
 
-        var isHls = urlObj.pathname.toLowerCase().endsWith('.m3u8');
+        var lowerPath = urlObj.pathname.toLowerCase();
+        var isHls = lowerPath.endsWith('.m3u8') || lowerPath.endsWith('.m3u');
         if (!isHls) {
           video.src = urlObj.href;
           if (initialCtrl.p !== 1) {
@@ -973,6 +974,37 @@
           return;
         }
         mountVrcdn(vrUrl, currentCtrl);
+        return;
+      }
+
+      if (provider === 'hls') {
+        var hlsUrl = parseStrictHttpsUrl(params.get('url'));
+        if (!hlsUrl) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        var hlsHost = hlsUrl.hostname.toLowerCase();
+        if (hlsHost.indexOf('[') >= 0 || hlsHost.indexOf(']') >= 0 || hlsHost.indexOf(':') >= 0) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hlsHost) || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(hlsHost) || !/\.[a-z][a-z0-9-]*$/.test(hlsHost)) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        if (hlsHost === 'localhost' ||
+            hlsHost.endsWith('.localhost') ||
+            hlsHost.endsWith('.local') ||
+            hlsHost.endsWith('.internal') ||
+            hlsHost.endsWith('.arpa')) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        if (!/\.(m3u8|m3u|mp4|webm|mp3|ogg|wav)$/.test(hlsUrl.pathname.toLowerCase())) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        mountVrcdn(hlsUrl, currentCtrl);
         return;
       }
 
