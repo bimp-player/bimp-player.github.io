@@ -140,7 +140,7 @@
       }
 
       function parseHashControls() {
-        var ctrl = { v: 100, m: 0, p: 0, s: 0, seq: 0, loop: 0 };
+        var ctrl = { v: 100, m: 0, p: 0, s: 0, seq: 0, loop: 0, q: 0 };
         var h = window.location.hash || '';
         if (h.charAt(0) === '#') {
           h = h.slice(1);
@@ -168,9 +168,23 @@
             ctrl.seq = parseStrictInt(val, 0, 2147483647, ctrl.seq);
           } else if (k === 'loop') {
             ctrl.loop = parseStrictInt(val, 0, 1, ctrl.loop);
+          } else if (k === 'q') {
+            ctrl.q = parseStrictInt(val, 0, 4320, ctrl.q);
           }
         }
         return ctrl;
+      }
+
+      function mapYtQuality(q) {
+        if (q === 0) return 'default';
+        if (q >= 2160) return 'highres';
+        if (q >= 1440) return 'hd1440';
+        if (q >= 1080) return 'hd1080';
+        if (q >= 720) return 'hd720';
+        if (q >= 480) return 'large';
+        if (q >= 360) return 'medium';
+        if (q >= 240) return 'small';
+        return 'tiny';
       }
 
       function handleHashChange() {
@@ -267,7 +281,19 @@
         var ytPlayer = null;
         var ytReady = false;
         var unmuteAttempted = false;
+        var lastYtQ = null;
         var initialLoop = initialCtrl.loop === 1 ? 1 : 0;
+
+        function applyYtQuality(q) {
+          var ytQ = mapYtQuality(q);
+          if (typeof ytPlayer.setPlaybackQualityRange === 'function') {
+            ytPlayer.setPlaybackQualityRange(ytQ, ytQ);
+          }
+          if (typeof ytPlayer.setPlaybackQuality === 'function') {
+            ytPlayer.setPlaybackQuality(ytQ);
+          }
+          lastYtQ = q;
+        }
 
         function applyYt(ctrl, doSeek) {
           if (!ytReady || !ytPlayer) {
@@ -281,6 +307,9 @@
             } else {
               ytPlayer.unMute();
               ytPlayer.setVolume(ctrl.v);
+            }
+            if (ctrl.q !== lastYtQ) {
+              applyYtQuality(ctrl.q);
             }
             if (ctrl.p === 1) {
               ytPlayer.pauseVideo();
@@ -325,6 +354,7 @@
                 ytReady = true;
                 try {
                   ytPlayer.setVolume(currentCtrl.v);
+                  applyYtQuality(currentCtrl.q);
                   if (currentCtrl.p === 1) {
                     ytPlayer.pauseVideo();
                   } else {
@@ -400,9 +430,43 @@
         video.loop = initialCtrl.loop === 1;
         document.body.appendChild(video);
 
+        var hlsInstance = null;
         var pendingSeek = initialCtrl.seq !== lastSeq ? initialCtrl.s : null;
         if (initialCtrl.seq !== lastSeq) {
           lastSeq = initialCtrl.seq;
+        }
+
+        function applyHlsQuality(q) {
+          if (!hlsInstance) {
+            return;
+          }
+          if (q === 0) {
+            hlsInstance.nextLevel = -1;
+            hlsInstance.currentLevel = -1;
+            return;
+          }
+          var levels = hlsInstance.levels;
+          if (!levels || levels.length === 0) {
+            return;
+          }
+          var bestIdx = -1;
+          var bestHeight = -1;
+          var lowestIdx = 0;
+          var lowestHeight = Infinity;
+          for (var i = 0; i < levels.length; i++) {
+            var h = levels[i] && typeof levels[i].height === 'number' ? levels[i].height : 0;
+            if (h > 0 && h < lowestHeight) {
+              lowestHeight = h;
+              lowestIdx = i;
+            }
+            if (h > 0 && h <= q && h > bestHeight) {
+              bestHeight = h;
+              bestIdx = i;
+            }
+          }
+          var targetIdx = bestIdx >= 0 ? bestIdx : lowestIdx;
+          hlsInstance.nextLevel = targetIdx;
+          hlsInstance.currentLevel = targetIdx;
         }
 
         function tryPlayVideo() {
@@ -434,6 +498,7 @@
           if (ctrl.m === 1) {
             hideUnmutePill();
           }
+          applyHlsQuality(ctrl.q);
           if (ctrl.p === 1) {
             video.pause();
           } else {
@@ -476,6 +541,7 @@
         script.onload = function () {
           if (window.Hls && window.Hls.isSupported()) {
             var hls = new window.Hls({ enableWorker: false });
+            hlsInstance = hls;
             hls.loadSource(urlObj.href);
             hls.attachMedia(video);
             hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
@@ -573,27 +639,35 @@
           lastSeq = currentCtrl.seq;
         }
         var vimeoFrame = mountIframe(VIMEO_ORIGIN + '/video/' + vimeoId + '?autoplay=1');
-        function applyVimeo(ctrl, doSeek) {
+        var lastVimeoQ = null;
+        function applyVimeo(ctrl, doSeek, forceQuality) {
           postJson(vimeoFrame, VIMEO_ORIGIN, { method: 'setVolume', value: ctrl.m === 1 ? 0 : ctrl.v / 100 });
           postJson(vimeoFrame, VIMEO_ORIGIN, { method: 'setLoop', value: ctrl.loop === 1 });
+          if (forceQuality || ctrl.q !== lastVimeoQ) {
+            var vimeoQ = ctrl.q === 0 ? 'auto' : String(ctrl.q) + 'p';
+            postJson(vimeoFrame, VIMEO_ORIGIN, { method: 'setQuality', value: vimeoQ });
+            lastVimeoQ = ctrl.q;
+          }
           postJson(vimeoFrame, VIMEO_ORIGIN, { method: ctrl.p === 1 ? 'pause' : 'play' });
           if (doSeek) {
             postJson(vimeoFrame, VIMEO_ORIGIN, { method: 'setCurrentTime', value: ctrl.s });
           }
         }
-        activeApplyFn = applyVimeo;
+        activeApplyFn = function (ctrl, doSeek) {
+          applyVimeo(ctrl, doSeek, false);
+        };
         vimeoFrame.addEventListener('load', function () {
           if (currentCtrl) {
-            applyVimeo(currentCtrl, vimeoInitialSeek);
+            applyVimeo(currentCtrl, vimeoInitialSeek, true);
           }
           window.setTimeout(function () {
             if (currentCtrl) {
-              applyVimeo(currentCtrl, false);
+              applyVimeo(currentCtrl, false, true);
             }
           }, 800);
           window.setTimeout(function () {
             if (currentCtrl) {
-              applyVimeo(currentCtrl, false);
+              applyVimeo(currentCtrl, false, true);
             }
           }, 1800);
         });
