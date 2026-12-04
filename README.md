@@ -20,3 +20,17 @@ Hardened, full-bleed static media player wrapper hosted on GitHub Pages (`https:
 | SoundCloud | `?p=sc&url=<encoded-https-url>` | `https:`, no credentials, default port, `(www.|m.)?soundcloud.com` |
 | VRCDN | `?p=vrcdn&url=<encoded-https-url>` | `https:`, no credentials, default port, `^([a-z0-9-]+\.)*vrcdn\.(live\|cloud)$` (HLS `.m3u8` via `hls.js`) |
 | Bandcamp | `?p=bc&url=<encoded-https-url>` | `https:`, no credentials, default port, `^([a-z0-9-]+\.)*bandcamp\.com$` |
+
+## Live Hash Controls (Zero Page Reload)
+
+Append or update the URL hash fragment `#v=80&m=0&p=0&s=42&seq=3&loop=0` to control playback live via `hashchange` without reloading the page:
+
+- `v`: volume `0..100` (default `100`)
+- `m`: muted `0` or `1` (default `0`)
+- `p`: paused `0` or `1` (default `0`)
+- `s`: seek target seconds `0..86400`
+- `seq`: monotonically increasing seek sequence integer (seeks only when `seq` changes)
+- `loop`: `0` or `1` (default `0`)
+
+Supported live control targets: YouTube (`enablejsapi=1` `postMessage`), Vimeo (`postMessage`), SoundCloud (`postMessage`), and VRCDN (native HTML5 `<video>`).
+
