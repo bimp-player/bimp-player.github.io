@@ -402,10 +402,25 @@
 
         var ytPlayer = null;
         var ytReady = false;
-        var unmuteAttempted = false;
+        var realVideoUnmuteTried = false;
         var lastYtQ = null;
         var lastDriftSyncAt = 0;
         var initialLoop = initialCtrl.loop === 1 ? 1 : 0;
+
+        function showYtUnmutePill() {
+          showUnmutePill(function () {
+            if (!ytReady || !ytPlayer || !currentCtrl) {
+              return;
+            }
+            try {
+              ytPlayer.unMute();
+              ytPlayer.setVolume(currentCtrl.v);
+              if (currentCtrl.p !== 1) {
+                ytPlayer.playVideo();
+              }
+            } catch (err) {}
+          });
+        }
 
         function applyYtQuality(q) {
           var ytQ = mapYtQuality(q);
@@ -490,7 +505,7 @@
         function initPlayer() {
           var playerVars = {
             autoplay: 1,
-            mute: 1,
+            mute: (currentCtrl && currentCtrl.m === 1) ? 1 : 0,
             rel: 0,
             modestbranding: 1,
             playsinline: 1,
@@ -517,6 +532,11 @@
                 ytReady = true;
                 try {
                   ytPlayer.setVolume(currentCtrl.v);
+                  if (currentCtrl.m === 1) {
+                    ytPlayer.mute();
+                  } else {
+                    ytPlayer.unMute();
+                  }
                   applyYtQuality(currentCtrl.q);
                   if (currentCtrl.p === 1) {
                     ytPlayer.pauseVideo();
@@ -524,48 +544,71 @@
                     ytPlayer.playVideo();
                   }
                 } catch (err) {}
+                window.setTimeout(function () {
+                  if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1) {
+                    return;
+                  }
+                  var state = -1;
+                  try {
+                    state = ytPlayer.getPlayerState();
+                  } catch (err) {}
+                  if (state !== 1 && state !== 3) {
+                    try {
+                      ytPlayer.mute();
+                      ytPlayer.playVideo();
+                    } catch (err) {}
+                    if (currentCtrl.m !== 1) {
+                      showYtUnmutePill();
+                    }
+                  }
+                }, 1500);
               },
               onStateChange: function (e) {
-                if (e.data === 1) {
-                  maybeSyncYtDrift(currentCtrl);
+                if (e.data !== 1) {
+                  return;
                 }
-                if (e.data === 1 && !unmuteAttempted) {
-                  unmuteAttempted = true;
-                  if (currentCtrl && currentCtrl.m !== 1) {
-                    try {
-                      ytPlayer.unMute();
-                      ytPlayer.setVolume(currentCtrl.v);
-                    } catch (err) {}
-                    window.setTimeout(function () {
-                      if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1 || currentCtrl.m === 1) {
-                        return;
-                      }
-                      var state = -1;
-                      var mutedNow = false;
-                      try {
-                        state = ytPlayer.getPlayerState();
-                        mutedNow = typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted();
-                      } catch (err) {}
-                      if (state !== 1 || mutedNow) {
-                        try {
-                          ytPlayer.mute();
-                          ytPlayer.playVideo();
-                        } catch (err) {}
-                        showUnmutePill(function () {
-                          if (!ytReady || !ytPlayer || !currentCtrl) {
-                            return;
-                          }
-                          try {
-                            ytPlayer.unMute();
-                            ytPlayer.setVolume(currentCtrl.v);
-                            if (currentCtrl.p !== 1) {
-                              ytPlayer.playVideo();
-                            }
-                          } catch (err) {}
-                        });
-                      }
-                    }, 400);
+                maybeSyncYtDrift(currentCtrl);
+                var mutedNow = false;
+                var isRealVideo = true;
+                try {
+                  mutedNow = typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted();
+                  if (typeof ytPlayer.getVideoData === 'function') {
+                    var vd = ytPlayer.getVideoData();
+                    if (vd && vd.video_id && vd.video_id !== ytId) {
+                      isRealVideo = false;
+                    }
                   }
+                } catch (err) {}
+                if (!mutedNow) {
+                  hideUnmutePill();
+                  return;
+                }
+                if (isRealVideo && currentCtrl && currentCtrl.m !== 1 && !realVideoUnmuteTried) {
+                  realVideoUnmuteTried = true;
+                  try {
+                    ytPlayer.unMute();
+                    ytPlayer.setVolume(currentCtrl.v);
+                  } catch (err) {}
+                  window.setTimeout(function () {
+                    if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1 || currentCtrl.m === 1) {
+                      return;
+                    }
+                    var state = -1;
+                    var stillMuted = false;
+                    try {
+                      state = ytPlayer.getPlayerState();
+                      stillMuted = typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted();
+                    } catch (err) {}
+                    if (state !== 1 || stillMuted) {
+                      try {
+                        ytPlayer.mute();
+                        ytPlayer.playVideo();
+                      } catch (err) {}
+                      showYtUnmutePill();
+                    } else {
+                      hideUnmutePill();
+                    }
+                  }, 500);
                 }
               }
             }
