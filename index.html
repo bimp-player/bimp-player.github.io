@@ -115,6 +115,7 @@
       var HLS_JS_URL = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js';
       var MPEGTS_JS_URL = 'https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.min.js';
 
+      var pageLoadedAt = Date.now();
       var lastSeq = 0;
       var currentCtrl = null;
       var activeApplyFn = null;
@@ -451,6 +452,7 @@
         var ytPlayer = null;
         var ytReady = false;
         var unmutedForRealVideo = false;
+        var postAdSynced = false;
         var prerollPollTimer = null;
         var lastYtV = null;
         var lastYtM = null;
@@ -459,8 +461,6 @@
         var lastYtC = null;
         var lastYtE = null;
         var lastDriftSyncAt = 0;
-        var errorReloadCount = 0;
-        var errorReloadTimer = null;
         var initialLoop = initialCtrl.loop === 1 ? 1 : 0;
 
         function isRealVideoPlaying() {
@@ -511,7 +511,24 @@
             window.clearInterval(prerollPollTimer);
             prerollPollTimer = null;
           }
-          maybeSyncYtDrift(currentCtrl);
+          if (!postAdSynced) {
+            postAdSynced = true;
+            if (currentCtrl && currentCtrl.p !== 1 && (currentCtrl.e > 0 || startSec > 0)) {
+              try {
+                var dur = typeof ytPlayer.getDuration === 'function' ? ytPlayer.getDuration() : 0;
+                var cur = typeof ytPlayer.getCurrentTime === 'function' ? ytPlayer.getCurrentTime() : 0;
+                var baseStart = Math.max(currentCtrl.e || 0, startSec || 0);
+                var liveTarget = baseStart + Math.floor((Date.now() - pageLoadedAt) / 1000);
+                if (isFinite(dur) && dur > 5 && isFinite(cur)) {
+                  var clamped = currentCtrl.loop === 1 ? (liveTarget % dur) : Math.min(liveTarget, Math.max(0, dur - 1));
+                  if (Math.abs(cur - clamped) > 4.0) {
+                    lastDriftSyncAt = Date.now();
+                    ytPlayer.seekTo(clamped, true);
+                  }
+                }
+              } catch (err) {}
+            }
+          }
           if (currentCtrl && currentCtrl.m !== 1) {
             try {
               ytPlayer.unMute();
@@ -708,8 +725,14 @@
                   lastYtM = true;
                   ytPlayer.setVolume(currentCtrl.v);
                   lastYtV = currentCtrl.v;
-                  applyYtQuality(currentCtrl.q);
-                  applyYtCaptions(currentCtrl.c === 1);
+                  lastYtQ = currentCtrl.q;
+                  if (currentCtrl.q > 0) {
+                    applyYtQuality(currentCtrl.q);
+                  }
+                  lastYtC = currentCtrl.c;
+                  if (currentCtrl.c === 1) {
+                    applyYtCaptions(true);
+                  }
                   lastYtP = currentCtrl.p;
                   lastYtE = currentCtrl.e;
                   if (currentCtrl.p === 1) {
@@ -738,7 +761,6 @@
                 if (!unmutedForRealVideo) {
                   checkPrerollFinished();
                 } else {
-                  maybeSyncYtDrift(currentCtrl);
                   try {
                     if (typeof ytPlayer.isMuted === 'function' && !ytPlayer.isMuted()) {
                       hideUnmutePill();
@@ -757,34 +779,6 @@
                 try {
                   ytPlayer.playVideo();
                 } catch (err) {}
-                if (errorReloadCount < 1 && errorReloadTimer === null) {
-                  errorReloadTimer = window.setTimeout(function () {
-                    errorReloadTimer = null;
-                    if (!ytReady || !ytPlayer || !currentCtrl || currentCtrl.p === 1 || errorReloadCount >= 1) {
-                      return;
-                    }
-                    var state = -1;
-                    var resumeAt = startSec;
-                    try {
-                      if (typeof ytPlayer.getPlayerState === 'function') {
-                        state = ytPlayer.getPlayerState();
-                      }
-                      if (state === 1 || state === 3) {
-                        return;
-                      }
-                      if (typeof ytPlayer.getCurrentTime === 'function') {
-                        var t = ytPlayer.getCurrentTime();
-                        if (isFinite(t) && t > 0) {
-                          resumeAt = Math.floor(t);
-                        }
-                      }
-                      errorReloadCount += 1;
-                      if (typeof ytPlayer.loadVideoById === 'function') {
-                        ytPlayer.loadVideoById({ videoId: ytId, startSeconds: resumeAt });
-                      }
-                    } catch (err) {}
-                  }, 4000);
-                }
               }
             }
           });
