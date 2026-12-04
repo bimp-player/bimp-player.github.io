@@ -68,6 +68,34 @@
     .unmute-pill:hover {
       background: rgba(31, 41, 55, 0.96);
     }
+    .stream-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 9998;
+      background: rgba(0, 0, 0, 0.9);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      box-sizing: border-box;
+      user-select: none;
+    }
+    .retry-btn {
+      margin-top: 16px;
+      padding: 8px 18px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(31, 41, 55, 0.92);
+      color: #f9fafb;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .retry-btn:hover {
+      background: rgba(55, 65, 81, 0.98);
+    }
   </style>
 </head>
 <body>
@@ -792,8 +820,20 @@
         }
       }
 
+      function isVrcdnHost(host) {
+        return /^([a-z0-9-]+\.)*vrcdn\.(live|cloud)$/.test((host || '').toLowerCase());
+      }
+
       function mountVrcdn(urlObj, initialCtrl) {
         clearBody();
+        var targetUrl = new URL(urlObj.href);
+        var lowerPath = targetUrl.pathname.toLowerCase();
+        if (isVrcdnHost(targetUrl.hostname) && lowerPath.endsWith('.live.ts')) {
+          targetUrl.pathname = targetUrl.pathname.slice(0, -8) + '.live.m3u8';
+          lowerPath = targetUrl.pathname.toLowerCase();
+        }
+        var isHls = lowerPath.endsWith('.m3u8') || lowerPath.endsWith('.m3u');
+
         var video = document.createElement('video');
         video.autoplay = initialCtrl.p !== 1;
         video.playsInline = true;
@@ -802,6 +842,49 @@
         video.muted = initialCtrl.m === 1;
         video.loop = initialCtrl.loop === 1;
         document.body.appendChild(video);
+
+        var streamOverlayEl = null;
+        var manifestRetryCount = 0;
+        var manifestRetryTimer = null;
+
+        function hideStreamOverlay() {
+          if (streamOverlayEl && streamOverlayEl.parentNode) {
+            streamOverlayEl.parentNode.removeChild(streamOverlayEl);
+          }
+          streamOverlayEl = null;
+        }
+
+        function showStreamOverlay(title, subtitle, onRetry) {
+          hideStreamOverlay();
+          var wrap = document.createElement('div');
+          wrap.className = 'stream-overlay';
+
+          var h = document.createElement('p');
+          h.className = 'status-title';
+          h.textContent = title;
+          wrap.appendChild(h);
+
+          if (subtitle) {
+            var s = document.createElement('p');
+            s.className = 'status-sub';
+            s.textContent = subtitle;
+            wrap.appendChild(s);
+          }
+
+          if (typeof onRetry === 'function') {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'retry-btn';
+            btn.textContent = 'Retry';
+            btn.addEventListener('click', function () {
+              onRetry();
+            });
+            wrap.appendChild(btn);
+          }
+
+          streamOverlayEl = wrap;
+          document.body.appendChild(wrap);
+        }
 
         var hlsInstance = null;
         var lastVrcdnSyncAt = 0;
@@ -925,10 +1008,15 @@
           return currentCtrl ? currentCtrl.s : 0;
         };
 
-        var lowerPath = urlObj.pathname.toLowerCase();
-        var isHls = lowerPath.endsWith('.m3u8') || lowerPath.endsWith('.m3u');
         if (!isHls) {
-          video.src = urlObj.href;
+          video.addEventListener('error', function () {
+            showStreamOverlay(
+              'Stream playback failed',
+              "Unsupported codec or unreachable media URL. Steam's embedded browser requires VP9/AV1/Opus.",
+              null
+            );
+          });
+          video.src = targetUrl.href;
           if (initialCtrl.p !== 1) {
             tryPlayVideo();
           }
@@ -942,15 +1030,65 @@
           if (window.Hls && window.Hls.isSupported()) {
             var hls = new window.Hls({ enableWorker: false });
             hlsInstance = hls;
-            hls.loadSource(urlObj.href);
+            hls.loadSource(targetUrl.href);
             hls.attachMedia(video);
             hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
+              manifestRetryCount = 0;
+              if (manifestRetryTimer !== null) {
+                window.clearTimeout(manifestRetryTimer);
+                manifestRetryTimer = null;
+              }
+              hideStreamOverlay();
               if (currentCtrl) {
                 applyVrcdn(currentCtrl, false);
               }
             });
             hls.on(window.Hls.Events.ERROR, function (ev, data) {
-              if (!data || !data.fatal) {
+              if (!data) {
+                return;
+              }
+              var details = data.details || '';
+              if (details === 'manifestIncompatibleCodecsError' || details === 'bufferAddCodecError') {
+                showStreamOverlay(
+                  'Unsupported stream codec',
+                  "Steam's embedded browser requires VP9/AV1/Opus (H.264/AAC is not supported in Steam HTMLSurface).",
+                  null
+                );
+                return;
+              }
+              if (details === 'manifestLoadError' || details === 'manifestLoadTimeOut') {
+                var retryLoad = function () {
+                  if (manifestRetryTimer !== null) {
+                    window.clearTimeout(manifestRetryTimer);
+                    manifestRetryTimer = null;
+                  }
+                  hideStreamOverlay();
+                  try {
+                    hls.loadSource(targetUrl.href);
+                    hls.startLoad();
+                  } catch (err) {}
+                };
+                if (manifestRetryCount < 5) {
+                  manifestRetryCount += 1;
+                  showStreamOverlay(
+                    'VRCDN stream offline or unreachable',
+                    'Retrying automatically (' + String(manifestRetryCount) + '/5)...',
+                    retryLoad
+                  );
+                  if (manifestRetryTimer !== null) {
+                    window.clearTimeout(manifestRetryTimer);
+                  }
+                  manifestRetryTimer = window.setTimeout(retryLoad, 8000);
+                } else {
+                  showStreamOverlay(
+                    'VRCDN stream offline or unreachable',
+                    'Stream did not respond after 5 automatic retries.',
+                    retryLoad
+                  );
+                }
+                return;
+              }
+              if (!data.fatal) {
                 return;
               }
               try {
@@ -962,7 +1100,7 @@
               } catch (err) {}
             });
           } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-            video.src = urlObj.href;
+            video.src = targetUrl.href;
             if (currentCtrl) {
               applyVrcdn(currentCtrl, false);
             }
@@ -972,7 +1110,7 @@
         };
         script.onerror = function () {
           if (video.canPlayType('application/vnd.apple.mpegurl')) {
-            video.src = urlObj.href;
+            video.src = targetUrl.href;
             if (currentCtrl) {
               applyVrcdn(currentCtrl, false);
             }
