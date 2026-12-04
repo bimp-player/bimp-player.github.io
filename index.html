@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://clips.twitch.tv https://player.vimeo.com https://w.soundcloud.com https://bandcamp.com https://*.bandcamp.com; media-src https://vrcdn.live https://*.vrcdn.live https://vrcdn.cloud https://*.vrcdn.cloud blob:; connect-src https://vrcdn.live https://*.vrcdn.live https://vrcdn.cloud https://*.vrcdn.cloud; img-src https:;">
+  <title>BIMP Media Player</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      color: #e5e7eb;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    iframe, video {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+      background: #000;
+    }
+    .status {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      box-sizing: border-box;
+      user-select: none;
+    }
+    .status-title {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: #f3f4f6;
+      margin: 0 0 8px 0;
+    }
+    .status-sub {
+      font-size: 13px;
+      color: #9ca3af;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <script>
+    (function () {
+      'use strict';
+
+      var TWITCH_PARENT = 'claw256.github.io';
+      var HLS_JS_URL = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js';
+
+      function clearBody() {
+        while (document.body.firstChild) {
+          document.body.removeChild(document.body.firstChild);
+        }
+      }
+
+      function showStatus(title, subtitle) {
+        clearBody();
+        var wrap = document.createElement('div');
+        wrap.className = 'status';
+
+        var h = document.createElement('p');
+        h.className = 'status-title';
+        h.textContent = title;
+        wrap.appendChild(h);
+
+        if (subtitle) {
+          var s = document.createElement('p');
+          s.className = 'status-sub';
+          s.textContent = subtitle;
+          wrap.appendChild(s);
+        }
+
+        document.body.appendChild(wrap);
+      }
+
+      function mountIframe(src) {
+        clearBody();
+        var iframe = document.createElement('iframe');
+        iframe.src = src;
+        iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+        iframe.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+        iframe.allowFullscreen = true;
+        document.body.appendChild(iframe);
+      }
+
+      function parseStrictHttpsUrl(raw) {
+        if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) {
+          return null;
+        }
+        var u;
+        try {
+          u = new URL(raw);
+        } catch (e) {
+          return null;
+        }
+        if (u.protocol !== 'https:') {
+          return null;
+        }
+        if (u.username !== '' || u.password !== '') {
+          return null;
+        }
+        if (u.port !== '' && u.port !== '443') {
+          return null;
+        }
+        if (!u.pathname || u.pathname === '/') {
+          return null;
+        }
+        return u;
+      }
+
+      function mountVrcdn(urlObj) {
+        clearBody();
+        var video = document.createElement('video');
+        video.autoplay = true;
+        video.playsInline = true;
+        video.controls = true;
+        document.body.appendChild(video);
+
+        var isHls = urlObj.pathname.toLowerCase().endsWith('.m3u8');
+        if (!isHls) {
+          video.src = urlObj.href;
+          video.play().catch(function () {});
+          return;
+        }
+
+        var script = document.createElement('script');
+        script.src = HLS_JS_URL;
+        script.crossOrigin = 'anonymous';
+        script.onload = function () {
+          if (window.Hls && window.Hls.isSupported()) {
+            var hls = new window.Hls({ enableWorker: false });
+            hls.loadSource(urlObj.href);
+            hls.attachMedia(video);
+            hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
+              video.play().catch(function () {});
+            });
+          } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = urlObj.href;
+            video.play().catch(function () {});
+          } else {
+            showStatus('HLS playback unsupported', 'This browser cannot play .m3u8 streams.');
+          }
+        };
+        script.onerror = function () {
+          if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = urlObj.href;
+            video.play().catch(function () {});
+          } else {
+            showStatus('HLS loader unavailable', 'Failed to load hls.js.');
+          }
+        };
+        document.head.appendChild(script);
+      }
+
+      var params = new URLSearchParams(window.location.search);
+      var provider = params.get('p');
+
+      if (!provider) {
+        showStatus('BIMP Media Player — Ready', 'Waiting for media parameters.');
+        return;
+      }
+
+      if (provider === 'yt') {
+        var ytId = params.get('id') || '';
+        if (!/^[A-Za-z0-9_-]{11}$/.test(ytId)) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        var tRaw = params.get('t');
+        var startSec = 0;
+        if (tRaw !== null && tRaw !== '') {
+          if (!/^\d{1,5}$/.test(tRaw)) {
+            showStatus('Blocked or invalid media parameters');
+            return;
+          }
+          startSec = parseInt(tRaw, 10);
+          if (startSec < 0 || startSec > 86400) {
+            showStatus('Blocked or invalid media parameters');
+            return;
+          }
+        }
+        var ytSrc = 'https://www.youtube-nocookie.com/embed/' + ytId +
+          '?autoplay=1&rel=0&modestbranding=1&playsinline=1';
+        if (startSec > 0) {
+          ytSrc += '&start=' + String(startSec);
+        }
+        mountIframe(ytSrc);
+        return;
+      }
+
+      if (provider === 'twitch') {
+        var kind = params.get('kind') || '';
+        var twId = params.get('id') || '';
+        if (kind === 'ch' && /^[A-Za-z0-9_]{1,40}$/.test(twId)) {
+          mountIframe('https://player.twitch.tv/?channel=' + twId + '&parent=' + TWITCH_PARENT + '&autoplay=true');
+          return;
+        }
+        if (kind === 'vod' && /^[0-9]{1,20}$/.test(twId)) {
+          mountIframe('https://player.twitch.tv/?video=' + twId + '&parent=' + TWITCH_PARENT + '&autoplay=true');
+          return;
+        }
+        if (kind === 'clip' && /^[A-Za-z0-9_-]{1,120}$/.test(twId)) {
+          mountIframe('https://clips.twitch.tv/embed?clip=' + twId + '&parent=' + TWITCH_PARENT + '&autoplay=true');
+          return;
+        }
+        showStatus('Blocked or invalid media parameters');
+        return;
+      }
+
+      if (provider === 'vimeo') {
+        var vimeoId = params.get('id') || '';
+        if (!/^[0-9]{1,20}$/.test(vimeoId)) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        mountIframe('https://player.vimeo.com/video/' + vimeoId + '?autoplay=1');
+        return;
+      }
+
+      if (provider === 'sc') {
+        var scUrl = parseStrictHttpsUrl(params.get('url'));
+        if (!scUrl) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        var scHost = scUrl.hostname.toLowerCase();
+        if (scHost !== 'soundcloud.com' && scHost !== 'www.soundcloud.com' && scHost !== 'm.soundcloud.com') {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        var scSrc = 'https://w.soundcloud.com/player/?url=' + encodeURIComponent(scUrl.href) +
+          '&auto_play=true&visual=true&show_teaser=false&hide_related=true&show_comments=false';
+        mountIframe(scSrc);
+        return;
+      }
+
+      if (provider === 'vrcdn') {
+        var vrUrl = parseStrictHttpsUrl(params.get('url'));
+        if (!vrUrl) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        var vrHost = vrUrl.hostname.toLowerCase();
+        if (!/^([a-z0-9-]+\.)*vrcdn\.(live|cloud)$/.test(vrHost)) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        mountVrcdn(vrUrl);
+        return;
+      }
+
+      if (provider === 'bc') {
+        var bcUrl = parseStrictHttpsUrl(params.get('url'));
+        if (!bcUrl) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        var bcHost = bcUrl.hostname.toLowerCase();
+        if (!/^([a-z0-9-]+\.)*bandcamp\.com$/.test(bcHost)) {
+          showStatus('Blocked or invalid media parameters');
+          return;
+        }
+        mountIframe(bcUrl.href);
+        return;
+      }
+
+      showStatus('Blocked or invalid media parameters');
+    })();
+  </script>
+</body>
+</html>
